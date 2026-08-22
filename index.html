@@ -110,6 +110,26 @@
     box-shadow: 0 4px 20px rgba(255,106,26,0.35);
   }
   .toast.show { display: block; }
+
+  /* ── Print area (hidden on screen, only shown when printing) ── */
+  #printArea { display: none; }
+  @media print {
+    body * { visibility: hidden; }
+    #printArea, #printArea * { visibility: visible; }
+    #printArea {
+      display: block !important;
+      position: absolute; top: 0; left: 0; width: 100%;
+      background: #FFFFFF; color: #000000; padding: 20px;
+    }
+    #printArea h2 { font-size: 18px; margin-bottom: 4px; }
+    #printArea .print-sub { font-size: 12px; color: #555; margin-bottom: 14px; }
+    #printArea table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    #printArea th, #printArea td {
+      border: 1px solid #999; padding: 6px 8px; text-align: center;
+    }
+    #printArea th { background: #EEEEEE; }
+    #printArea td:first-child, #printArea th:first-child { text-align: left; font-weight: 700; }
+  }
 </style>
 </head>
 <body>
@@ -125,8 +145,8 @@
       <label>選擇週起始日</label>
       <input type="date" id="weekStart" onchange="loadAndRenderSchedule()">
       <button class="btn" onclick="saveSchedule()">儲存班表</button>
-      <button class="btn btn-outline" onclick="exportScheduleCSV()">匯出本週</button>
-      <button class="btn btn-outline" onclick="exportMonthCSV()">匯出整月</button>
+      <button class="btn btn-outline" onclick="printSchedule('week')">列印本週</button>
+      <button class="btn btn-outline" onclick="printSchedule('month')">列印整月</button>
     </div>
     <div class="hint">格式：<code>10:00-18:00</code>，空白＝休假。如需二段班，用逗號分隔：<code>10:00-14:00,17:00-21:00</code></div>
     <div class="sched-scroll">
@@ -138,6 +158,8 @@
 </div>
 
 <div class="toast" id="toast"></div>
+
+<div id="printArea"></div>
 
 <script>
 // ══════════════════════════════════════════
@@ -256,64 +278,47 @@ async function saveSchedule() {
   }
 }
 
-function downloadCSV(rows, filename) {
-  const csv = '\uFEFF' + rows.map(r => r.map(cell => `"${String(cell).replace(/"/g,'""')}"`).join(',')).join('\r\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-
-function exportScheduleCSV() {
-  const startStr = document.getElementById('weekStart').value;
-  if (!startStr || !employees.length) { toast('沒有可匯出的班表'); return; }
-  const start = new Date(startStr + 'T00:00:00');
-  const days = [];
-  for (let i = 0; i < 7; i++) {
-    const d = new Date(start); d.setDate(start.getDate() + i);
-    days.push(d);
-  }
-  const header = ['員工', ...days.map(d => `${d.getMonth()+1}/${d.getDate()}(週${WEEKDAYS[d.getDay()]})`)];
-  const rows = [header];
+function buildScheduleTable(days, title, sub) {
+  let html = `<h2>${title}</h2><div class="print-sub">${sub}</div><table><thead><tr><th>員工</th>`;
+  days.forEach(d => { html += `<th>${d.getMonth()+1}/${d.getDate()}<br>週${WEEKDAYS[d.getDay()]}</th>`; });
+  html += '</tr></thead><tbody>';
   employees.forEach(emp => {
-    const row = [emp.name];
+    html += `<tr><td>${emp.name}</td>`;
     days.forEach(d => {
       const ds = toDateStr(d);
       const inp = document.querySelector(`#schedGrid input[data-emp="${emp.id}"][data-date="${ds}"]`);
-      row.push(inp ? inp.value.trim() : (schedCache[`${emp.id}_${ds}`] || ''));
+      const val = inp ? inp.value.trim() : (schedCache[`${emp.id}_${ds}`] || '');
+      html += `<td>${val || '休假'}</td>`;
     });
-    rows.push(row);
+    html += '</tr>';
   });
-  downloadCSV(rows, `DANCESOUL班表_${startStr}.csv`);
-  toast('班表已匯出');
+  html += '</tbody></table>';
+  return html;
 }
 
-function exportMonthCSV() {
+function printSchedule(range) {
   const startStr = document.getElementById('weekStart').value;
-  if (!startStr || !employees.length) { toast('沒有可匯出的班表'); return; }
-  const month = startStr.substring(0, 7); // yyyy-MM
-  const [y, m] = month.split('-').map(Number);
-  const daysInMonth = new Date(y, m, 0).getDate();
-  const days = [];
-  for (let i = 1; i <= daysInMonth; i++) days.push(new Date(y, m - 1, i));
+  if (!startStr || !employees.length) { toast('沒有可列印的班表'); return; }
 
-  const header = ['員工', ...days.map(d => `${d.getMonth()+1}/${d.getDate()}(週${WEEKDAYS[d.getDay()]})`)];
-  const rows = [header];
-  employees.forEach(emp => {
-    const row = [emp.name];
-    days.forEach(d => {
-      const ds = toDateStr(d);
-      row.push(schedCache[`${emp.id}_${ds}`] || '');
-    });
-    rows.push(row);
-  });
-  downloadCSV(rows, `DANCESOUL班表_${month}.csv`);
-  toast('整月班表已匯出');
+  let days, title, sub;
+  if (range === 'month') {
+    const month = startStr.substring(0, 7);
+    const [y, m] = month.split('-').map(Number);
+    const daysInMonth = new Date(y, m, 0).getDate();
+    days = [];
+    for (let i = 1; i <= daysInMonth; i++) days.push(new Date(y, m - 1, i));
+    title = 'DANCESOUL 排班表';
+    sub = `${month} 整月`;
+  } else {
+    const start = new Date(startStr + 'T00:00:00');
+    days = [];
+    for (let i = 0; i < 7; i++) { const d = new Date(start); d.setDate(start.getDate() + i); days.push(d); }
+    title = 'DANCESOUL 排班表';
+    sub = `${toDateStr(days[0])} ～ ${toDateStr(days[6])}`;
+  }
+
+  document.getElementById('printArea').innerHTML = buildScheduleTable(days, title, sub);
+  window.print();
 }
 
 init();
